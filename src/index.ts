@@ -76,9 +76,7 @@ export class Manager {
       this.intervals.push(
         setInterval(() => {
           if (
-            replicationState.wasStarted &&
-            replicationState.internalReplicationState &&
-            !replicationState.isStoppedOrPaused() &&
+            this.isReadyForResync(replicationState) &&
             !replicationState.subjects.active.getValue()
           ) {
             replicationState.reSync();
@@ -96,6 +94,19 @@ export class Manager {
   async stop(): Promise<void> {
     while (this.intervals.length) {
       clearInterval(this.intervals.pop());
+    }
+  }
+
+  forceResync(collections: readonly string[]): void {
+    const names = new Set(collections);
+
+    for (const replicationState of this.replications) {
+      if (
+        names.has(replicationState.collection.name) &&
+        this.isReadyForResync(replicationState)
+      ) {
+        replicationState.reSync();
+      }
     }
   }
 
@@ -137,6 +148,16 @@ export class Manager {
 
   isInitialSyncFinished(): boolean {
     return this.initialSyncFinished;
+  }
+
+  private isReadyForResync(
+    replicationState: RxReplicationState<any, any>,
+  ): boolean {
+    return (
+      replicationState.wasStarted &&
+      !!replicationState.internalReplicationState &&
+      !replicationState.isStoppedOrPaused()
+    );
   }
 
   private async startInOrder(): Promise<void> {

@@ -29,7 +29,57 @@ describe('Manager', () => {
     await database.close();
   });
 
-  it('does not queue resyncs while a pull is blocked and resumes when idle', async () => {
+  it('requests resync only for selected running replications without rearming polling', async () => {
+    const roles = replicateOrion({
+      collection: database.collections.roles,
+      url: '/roles',
+      waitForLeadership: false,
+      transporter: async () => ({ data: [] }),
+    });
+    const users = replicateOrion({
+      collection: database.collections.users,
+      url: '/users',
+      waitForLeadership: false,
+      transporter: async () => ({ data: [] }),
+    });
+    const manager = new Manager([roles, users], 60_000);
+    const rolesResync = jest.spyOn(roles, 'reSync');
+    const usersResync = jest.spyOn(users, 'reSync');
+
+    try {
+      manager.forceResync(['roles']);
+      expect(rolesResync).not.toHaveBeenCalled();
+
+      await manager.start();
+      await manager.awaitInitialSync();
+
+      const setPolling = jest.spyOn(globalThis, 'setInterval');
+      const clearPolling = jest.spyOn(globalThis, 'clearInterval');
+      try {
+        manager.forceResync([]);
+        manager.forceResync(['roles', 'missing', 'roles']);
+
+        expect(rolesResync).toHaveBeenCalledTimes(1);
+        expect(usersResync).not.toHaveBeenCalled();
+        expect(setPolling).not.toHaveBeenCalled();
+        expect(clearPolling).not.toHaveBeenCalled();
+      } finally {
+        setPolling.mockRestore();
+        clearPolling.mockRestore();
+      }
+
+      await manager.awaitInSync();
+      await roles.pause();
+      await users.cancel();
+      manager.forceResync(['roles', 'users']);
+      expect(rolesResync).toHaveBeenCalledTimes(1);
+      expect(usersResync).not.toHaveBeenCalled();
+    } finally {
+      await manager.cancel();
+    }
+  });
+
+  it('allows manual resync during a blocked pull while polling waits for idle', async () => {
     let releasePull!: () => void;
     let enteredPull!: () => void;
     const blocked = new Promise<void>((resolve) => {
@@ -67,12 +117,16 @@ describe('Manager', () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(state.wasStarted).toBe(true);
       expect(state.internalReplicationState).toBeUndefined();
+      manager.forceResync(['roles']);
       expect(resync).not.toHaveBeenCalled();
       releaseStart();
       await entered;
       // Accelerate the polling interval to reproduce a prolonged blocked request.
       await new Promise((resolve) => setTimeout(resolve, 150));
       expect(resync).not.toHaveBeenCalled();
+      manager.forceResync(['roles']);
+      expect(resync).toHaveBeenCalledTimes(1);
+      resync.mockClear();
       releasePull();
       await manager.awaitInSync();
       await new Promise((resolve) => setTimeout(resolve, 30));

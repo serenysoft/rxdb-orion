@@ -77,6 +77,15 @@ const manager = new Manager([
 await manager.start();
 ```
 
+To request an incremental pull for specific collections without changing the polling schedule, pass their names to `forceResync()`:
+
+```typescript
+await manager.awaitInitialSync();
+manager.forceResync(['users']);
+```
+
+The method returns after requesting the pull. It ignores unknown names and skips replications that are still starting, paused, or canceled. If a selected replication is already pulling, RxDB can queue the request.
+
 ### Database
 
 > **Important:**
